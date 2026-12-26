@@ -1,0 +1,5 @@
+gradio>=6.0
+huggingface-hub
+llama-cpp-python>=0.3.0
+pypdfium2>=5.0
+rank-bm25>=0.2.2
