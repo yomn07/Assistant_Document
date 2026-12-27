@@ -1,4 +1,4 @@
-"""Interface Gradio de la version 1 (texte seul)."""
+"""Interface Gradio de la version 1.1 (texte seul)."""
 from functools import lru_cache
 
 import gradio as gr
@@ -21,6 +21,7 @@ def poser(fichier, question):
     except rag.FichierInvalide as e:
         return f"Fichier refusé : {e}", ""
     r = rag.repondre(index, question.strip())
+    alerte = "À vérifier : le modèle n'est pas sûr de cette réponse.\n\n" if r["a_verifier"] else ""
     source = f"\n\nSource : page {r['page']} du PDF" if r["page"] else ""
     details = (
         f"Pages lues : {', '.join(map(str, r['pages_lues'])) or 'aucune'}\n"
@@ -29,7 +30,7 @@ def poser(fichier, question):
     )
     if r["refus"]:
         details += f"\nMotif du refus : {r['refus']}"
-    return r["reponse"] + source, details
+    return alerte + r["reponse"] + source, details
 
 
 demo = gr.Interface(
@@ -40,7 +41,7 @@ demo = gr.Interface(
     ],
     outputs=[gr.Textbox(label="Réponse", lines=4), gr.Textbox(label="Détails et temps de réponse", lines=4)],
     title="Assistant de lecture de documents",
-    description="Version 1 : le PDF est lu comme du texte. La réponse cite sa page, ou signale que l'information est absente.",
+    description="Version 1.1 : le PDF est lu comme du texte. La réponse cite sa page, ou signale que l'information est absente.",
     submit_btn="Demander",
     clear_btn="Effacer",
     flagging_mode="never",

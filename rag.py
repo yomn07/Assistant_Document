@@ -1,4 +1,4 @@
-"""Version 1 : questions-réponses sur un PDF, modalité texte uniquement.
+"""Version 1.1 : questions-réponses sur un PDF, modalité texte uniquement.
 
 Chaîne : validation du PDF -> texte par page -> recherche BM25 -> LLM -> vérification.
 """
@@ -35,8 +35,15 @@ def valider_pdf(chemin):
             raise FichierInvalide("Ce fichier n'est pas un PDF.")
 
 
+# Certaines polices de PDF n'ont pas de table de caractères : l'extraction donne alors le numéro
+# du dessin, décalé de 29 par rapport au caractère (« \x1a\x13 » au lieu de « 70 »).
+# On laisse la tabulation et les fins de ligne, qui ont leur sens habituel.
+DECALES = {chr(n): chr(n + 29) for n in range(3, 32) if chr(n) not in "\t\n\r"} | {"\x83": "°"}
+
+
 def nettoyer(texte):
-    """Retire les caractères de contrôle laissés par les polices mal encodées."""
+    """Décode les polices mal encodées, puis retire les caractères de contrôle restants."""
+    texte = "".join(DECALES.get(c, c) for c in texte)
     texte = "".join(c for c in texte if c == "\n" or unicodedata.category(c)[0] != "C")
     # Numéro imprimé (« FR - 12 ») : il diffère du numéro de page du PDF et trompe le modèle.
     return re.sub(r"(?m)^[A-Z]{2} - \d+\s*$", "", texte)
@@ -154,12 +161,24 @@ def page_justificative(index, question, brut, lues):
     return max(valides, key=score, default=None)
 
 
+# Ces questions attendent une valeur chiffrée : une réponse sans aucun chiffre est à côté.
+ATTEND_NOMBRE = re.compile(
+    r"\b(combien|a quelle (temperature|hauteur|distance|pression|vitesse)"
+    r"|quelle est la (duree|consommation|puissance|temperature|hauteur|largeur|profondeur"
+    r"|distance|pression|tension|resistance|capacite|vitesse)|quel est le (poids|niveau de bruit))\b"
+)
+
+
+def sans_nombre_attendu(question, reponse):
+    return bool(ATTEND_NOMBRE.search(normaliser(question))) and not nombres(reponse)
+
+
 def repondre(index, question, k=K):
     """Renvoie la réponse, la page citée, les pages lues, le motif de refus et les temps."""
     t0 = time.perf_counter()
     lues = index.chercher(question, k)
     t1 = time.perf_counter()
-    res = {"reponse": ABSENT, "page": None, "pages_lues": lues, "refus": None, "brut": None}
+    res = {"reponse": ABSENT, "page": None, "pages_lues": lues, "refus": None, "brut": None, "a_verifier": False}
     if not lues:
         res["refus"] = "aucune page trouvée"
     else:
@@ -171,12 +190,17 @@ def repondre(index, question, k=K):
         # Garde-fou 2 : on refuse si l'information est absente ou non vérifiable.
         if brut is None:
             res["refus"] = "sortie du modèle illisible"
-        elif not brut["trouve"]:
+        elif not brut["trouve"] and not nombres(brut["reponse"]) - nombres(question):
             res["refus"] = "absente selon le modèle"
+        elif sans_nombre_attendu(question, brut["reponse"]):
+            res["refus"] = "valeur chiffrée attendue, réponse sans chiffre"
         elif (page := page_justificative(index, question, brut, lues)) is None:
             res["refus"] = "réponse non vérifiable dans les pages lues"
         else:
             res["reponse"], res["page"] = brut["reponse"], page
+            # Le modèle donne parfois la bonne valeur tout en la disant absente. Si elle existe
+            # dans une page lue, on la montre avec un avertissement au lieu de la cacher.
+            res["a_verifier"] = not brut["trouve"]
     t2 = time.perf_counter()
     res["temps_recherche_s"] = round(t1 - t0, 4)
     res["temps_generation_s"] = round(t2 - t1, 2)
